@@ -214,38 +214,35 @@ function makeWidget(data, fromCache, family) {
 async function showJobDetail(job, data, fromCache) {
   const table = new UITable()
   table.showSeparators = true
-  const actions = []
-
-  function addRow(row, action) {
-    table.addRow(row)
-    actions.push(action)
-  }
+  let goBack = false
 
   const back = new UITableRow()
   back.dismissOnSelect = true
   back.height = 44
   const backCell = back.addText("All jobs")
   backCell.titleColor = Color.blue()
-  addRow(back, "back")
+  back.onSelect = () => { goBack = true }
+  table.addRow(back)
 
   const header = new UITableRow()
   header.isHeader = true
   header.addText(job.name || "Untitled")
-  addRow(header, null)
+  table.addRow(header)
 
   const open = new UITableRow()
-  open.dismissOnSelect = true
+  open.dismissOnSelect = false
   open.height = 44
   const openCell = open.addText("Open in CompanyCam")
   openCell.titleColor = Color.blue()
-  addRow(open, "open")
+  open.onSelect = () => { if (job.url) Safari.open(job.url) }
+  table.addRow(open)
 
   const items = Array.isArray(job.items) ? job.items : []
   if (items.length === 0) {
     const empty = new UITableRow()
     empty.dismissOnSelect = false
     empty.addText("No open tasks in this snapshot.")
-    addRow(empty, null)
+    table.addRow(empty)
   } else {
     for (const item of items) {
       const row = new UITableRow()
@@ -263,19 +260,12 @@ async function showJobDetail(job, data, fromCache) {
         const cell = row.addText(label)
         cell.titleFont = Font.systemFont(16)
       }
-      addRow(row, null)
+      table.addRow(row)
     }
   }
 
-  let action = null
-  table.onSelect = (index) => {
-    action = actions[index] || null
-  }
-
   await table.present()
-  if (action === "open" && job.url) {
-    Safari.open(job.url)
-  } else if (action === "back") {
+  if (goBack) {
     await showTable(data, fromCache)
   }
 }
