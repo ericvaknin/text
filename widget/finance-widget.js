@@ -5,12 +5,92 @@
 //
 // Sizes: small, medium, and large keep the existing compact layouts.
 // extraLargePortrait (iOS / iPadOS 27, Scriptable 1.8.3+) is the full-height
-// 4x6 Home Screen widget and shows the complete dashboard.
-// extraLarge (iPad landscape) uses the same content in two columns.
+// 4x6 Home Screen widget and shows the complete dashboard stacked.
+// extraLarge (iPad, and iPhone as of iOS 27) is a wide widget: checking,
+// bills, and cards sit in three side-by-side columns so the extra width is
+// used. It does not reuse the compact large layout.
 // Unrecognized families fall back to the large layout.
+//
+// Taps: on medium, large, extraLarge, and extraLargePortrait, each bill row
+// and each card row has its own URL (see LINKS below). Small widgets only
+// support one widget-level URL, which opens LINKS.default.
 
 // Paste your Finance-Widget-Data token between the quotes below:
-const MY_TOKEN = "PASTE_TOKEN_HERE"
+const MY_TOKEN = ""
+
+// Easy-to-edit tap targets. Values may be a full URL or the name of another
+// key in this object (for example cards["6009"] = "amex"). Prefer https
+// universal links: they open the app if it is installed, or the website
+// in Safari if it is not. Custom schemes (amex://, chase://) are not used
+// here because they are not reliably documented; swap a value if you find
+// a better link.
+const LINKS = {
+  default: "https://cursor.com/canvas/store-f6cc572e-e62b-4115-b65d-51c26efd07e0/765d59f8-d2c8-473f-9a49-a3b31b20bc06",
+
+  // Named destinations
+  amex: "https://www.americanexpress.com/go/account",
+  chase: "https://www.chase.com/digital/mobile-banking",
+  bilt: "https://bilt.com/app",
+  wells: "https://www.wellsfargo.com/",
+  att: "https://www.att.com/acctmgmt/login",
+  tesla: "https://www.tesla.com/",
+  ford: "https://www.ford.com/",
+  coned: "https://www.coned.com/",
+  spotify: "https://open.spotify.com/",
+  amazon: "https://www.amazon.com/",
+  optimum: "https://www.optimum.net/",
+  klarna: "https://app.klarna.com/autopay-settings",
+  disney: "https://www.disneyplus.com/",
+  peacock: "https://www.peacocktv.com/",
+  walmart: "https://www.walmart.com/",
+  icloud: "https://www.icloud.com/",
+  apple: "https://support.apple.com/",
+  gopro: "https://www.gopro.com/",
+  companycam: "https://companycam.com/",
+  uber: "https://www.uber.com/",
+
+  // Card rows: last4, or a word in the card name (case-insensitive)
+  cards: {
+    "6009": "amex",
+    amex: "amex",
+    platinum: "amex",
+    "2635": "bilt",
+    bilt: "bilt",
+    "4215": "chase",
+    chase: "chase",
+    "7040": "wells",
+    "8955": "wells",
+    wells: "wells",
+    autograph: "wells"
+  },
+
+  // Bill rows: a word in the bill name first, then a word in the "from"
+  // field. Leave a bill out to fall back to `default`.
+  bills: {
+    rent: "bilt",
+    bilt: "bilt",
+    chase: "chase",
+    amex: "amex",
+    platinum: "amex",
+    applecare: "apple",
+    icloud: "icloud",
+    disney: "disney",
+    tesla: "tesla",
+    gopro: "gopro",
+    att: "att",
+    ford: "ford",
+    klarna: "klarna",
+    optimum: "optimum",
+    edison: "coned",
+    walmart: "walmart",
+    amazon: "amazon",
+    prime: "amazon",
+    peacock: "peacock",
+    spotify: "spotify",
+    companycam: "companycam",
+    uber: "uber"
+  }
+}
 
 const FEED_URL = "https://api.github.com/repos/ericvaknin/Finance-Widget-Data/contents/finance.json"
 const CARDS_URL = "https://api.github.com/repos/ericvaknin/Finance-Widget-Data/contents/cards.json"
@@ -185,10 +265,67 @@ function contentWidth(family) {
     "360x780": 329,
     "320x568": 292
   }
+  // extraLarge is a wide widget on iPad and, as of iOS 27, on iPhone too.
+  // Use at least 600pt so three columns have room; on iPad use the short
+  // edge minus chrome, which is already wider than that.
   if (isWideFamily(family)) return Math.max(600, Math.round(short - 40))
   const width = tall[key]
   if (width) return width
   return 338
+}
+
+function isHttpURL(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim())
+}
+
+function resolveLink(value) {
+  if (value == null) return null
+  const raw = String(value).trim()
+  if (!raw) return null
+  if (isHttpURL(raw)) return raw
+  const named = LINKS[raw]
+  if (isHttpURL(named)) return named.trim()
+  return null
+}
+
+function defaultTapURL() {
+  return resolveLink(LINKS.default)
+}
+
+function matchLinkMap(map, text) {
+  if (!map || text == null || text === "") return null
+  const hay = String(text).toLowerCase()
+  const compact = hay.replace(/[^a-z0-9]+/g, "")
+  const keys = Object.keys(map).sort((a, b) => b.length - a.length)
+  for (const key of keys) {
+    if (!key) continue
+    const needle = String(key).toLowerCase()
+    const needleCompact = needle.replace(/[^a-z0-9]+/g, "")
+    if (hay.indexOf(needle) !== -1 || (needleCompact && compact.indexOf(needleCompact) !== -1)) {
+      return resolveLink(map[key])
+    }
+  }
+  return null
+}
+
+function linkForCard(card) {
+  if (!card) return defaultTapURL()
+  const last4 = String(card.last4 || "").trim()
+  if (last4 && LINKS.cards && LINKS.cards[last4] != null) {
+    return resolveLink(LINKS.cards[last4]) || defaultTapURL()
+  }
+  return matchLinkMap(LINKS.cards, (card.name || "") + " " + last4) || defaultTapURL()
+}
+
+function linkForBill(bill) {
+  if (!bill) return defaultTapURL()
+  return matchLinkMap(LINKS.bills, bill.bill) || matchLinkMap(LINKS.bills, bill.from) || defaultTapURL()
+}
+
+function setTapURL(stack, url) {
+  const href = resolveLink(url)
+  if (!stack || !href) return
+  stack.url = href
 }
 
 // --- end helpers ---
@@ -360,6 +497,8 @@ function addBillRow(parent, bill, compact) {
   amt.textColor = COLORS.title
   amt.lineLimit = 1
   amt.minimumScaleFactor = 0.8
+  // Small widgets only honor widget.url; skip per-row targets there.
+  if (!compact) setTapURL(row, linkForBill(bill))
   return row
 }
 
@@ -507,6 +646,7 @@ function addFullBillRow(parent, bill, dueWidth) {
   amt.textColor = COLORS.moneyOut
   amt.lineLimit = 1
   amt.minimumScaleFactor = 0.7
+  setTapURL(row, linkForBill(bill))
   return row
 }
 
@@ -599,25 +739,44 @@ function addFullCardRow(parent, card) {
   amt.textColor = !isFinite(bal) || bal === 0 ? COLORS.meta : COLORS.moneyOut
   amt.lineLimit = 1
   amt.minimumScaleFactor = 0.7
+  setTapURL(row, linkForCard(card))
   return row
 }
 
 function makeFullWidget(data, fromCache, family, cardsData, cardsFromCache) {
   const widget = new ListWidget()
   widget.backgroundColor = COLORS.bg
-  // ~550 pt tall on smaller iPhones; 16 pt padding leaves room at the rounded corners.
-  widget.setPadding(16, 14, 16, 14)
-
   const wide = isWideFamily(family)
+  // Tall portrait keeps 16 pt so rounded corners do not clip. Wide
+  // extraLarge is shorter, so use slightly tighter padding.
+  if (wide) widget.setPadding(12, 14, 12, 14)
+  else widget.setPadding(16, 14, 16, 14)
+  setTapURL(widget, defaultTapURL())
+
   const innerWidth = Math.max(200, contentWidth(family) - (wide ? 48 : 40))
   const bills = data ? sortBills(widgetVisibleBills(data.bills)) : []
   const manuals = billsOfKind(bills, "Manual")
   const autopay = billsOfKind(bills, "Autopay")
   const outTotal = sumAmounts(billsInTotals(bills), "amount")
   const cards = cardsData ? sortCards(cardsData.cards) : []
-  const maxBillRows = 5
   const dueWidth = 52
-  const panelWidth = wide ? Math.floor((innerWidth - 10) / 2) : innerWidth
+  // Wide extraLarge: three columns (checking | bills | cards). Bills may
+  // stack You pay / Autopay if the middle column is narrow. Use one fewer
+  // bill row when stacked so the shorter wide widget does not clip.
+  const gap = 10
+  let checkingWidth
+  let billsWidth
+  let cardsWidth
+  if (wide) {
+    const usable = innerWidth - gap * 2
+    checkingWidth = Math.floor(usable * 0.30)
+    billsWidth = Math.floor(usable * 0.40)
+    cardsWidth = usable - checkingWidth - billsWidth
+  } else {
+    checkingWidth = billsWidth = cardsWidth = innerWidth
+  }
+  const billsSplit = billsWidth >= 260
+  const maxBillRows = wide && !billsSplit ? 4 : 5
 
   const header = widget.addStack()
   header.layoutHorizontally()
@@ -694,11 +853,10 @@ function makeFullWidget(data, fromCache, family, cardsData, cardsFromCache) {
     addFlowBar(parent, combinedBalance(checking), outTotal, width)
   }
 
-  function addBillsPanel(parent, rows, width) {
+  function addBillsPanel(parent, rows, width, split) {
     const panel = addPanel(parent)
     addSectionHeader(panel, "Bills")
     panel.addSpacer(6)
-    const split = width >= 280
     addSplitBills(panel, manuals, autopay, rows, dueWidth, split)
     return panel
   }
@@ -742,25 +900,23 @@ function makeFullWidget(data, fromCache, family, cardsData, cardsFromCache) {
   }
 
   if (wide) {
+    // Three columns use the extra width: checking | bills | cards.
     const body = widget.addStack()
     body.layoutHorizontally()
     body.topAlignContent()
 
     const left = addPanel(body)
-    addCheckingBody(left, panelWidth)
+    addCheckingBody(left, checkingWidth)
 
-    body.addSpacer(10)
-
-    const right = body.addStack()
-    right.layoutVertically()
-    addBillsPanel(right, maxBillRows, panelWidth)
-    right.addSpacer(6)
-    addCardsPanel(right)
+    body.addSpacer(gap)
+    addBillsPanel(body, maxBillRows, billsWidth, billsSplit)
+    body.addSpacer(gap)
+    addCardsPanel(body)
   } else {
     const checkingPanel = addPanel(widget)
-    addCheckingBody(checkingPanel, panelWidth)
+    addCheckingBody(checkingPanel, checkingWidth)
     widget.addSpacer(6)
-    addBillsPanel(widget, maxBillRows, panelWidth)
+    addBillsPanel(widget, maxBillRows, billsWidth, billsWidth >= 260)
     widget.addSpacer(6)
     addCardsPanel(widget)
   }
@@ -782,6 +938,7 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
   // Medium is as short as small (~155pt). Keep that layout tight.
   if (isLarge) widget.setPadding(14, 16, 14, 16)
   else widget.setPadding(8, 12, 8, 12)
+  setTapURL(widget, defaultTapURL())
 
   const header = widget.addStack()
   header.layoutHorizontally()
