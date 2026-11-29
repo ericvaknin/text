@@ -1,4 +1,4 @@
-// CompanyCam Jobs — Scriptable widget
+// CompanyCam Service Calls — Scriptable widget
 // Shows Service Call jobs from:
 // the private CompanyCam-Widget-Data repo (service-calls.json)
 // This list is a snapshot. It does not update itself until that file is republished.
