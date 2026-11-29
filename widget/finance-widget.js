@@ -3,7 +3,8 @@
 // the private Finance-Widget-Data repo (finance.json and cards.json)
 // This is a snapshot. It does not update itself until those files are republished.
 //
-// Sizes: small, medium, and large keep the existing compact layouts.
+// Sizes: small and medium keep the existing compact layouts. Large keeps
+// that compact layout and also shows the monthly in/out bar.
 // extraLargePortrait (iOS / iPadOS 27, Scriptable 1.8.3+) is the full-height
 // 4x6 Home Screen widget and shows the complete dashboard stacked.
 // extraLarge (iPad, and iPhone as of iOS 27) is a wide widget: checking,
@@ -18,12 +19,12 @@
 // Paste your Finance-Widget-Data token between the quotes below:
 const MY_TOKEN = ""
 
-// Easy-to-edit tap targets. Values may be a full URL or the name of another
-// key in this object (for example cards["6009"] = "amex"). Prefer https
-// universal links: they open the app if it is installed, or the website
-// in Safari if it is not. Custom schemes (amex://, chase://) are not used
-// here because they are not reliably documented; swap a value if you find
-// a better link.
+// Easy-to-edit tap targets. Values may be a full URL, a shortcuts:// or
+// app URL, or the name of another key in this object (for example
+// cards["6009"] = "amex"). Prefer https universal links when there is no
+// custom value: they open the app if it is installed, or the website in
+// Safari if it is not. ford, tesla, coned, and apple use Eric's preferred
+// shortcuts or app URLs.
 const LINKS = {
   default: "https://cursor.com/canvas/store-f6cc572e-e62b-4115-b65d-51c26efd07e0/765d59f8-d2c8-473f-9a49-a3b31b20bc06",
 
@@ -33,9 +34,9 @@ const LINKS = {
   bilt: "https://bilt.com/app",
   wells: "https://www.wellsfargo.com/",
   att: "https://www.att.com/acctmgmt/login",
-  tesla: "https://www.tesla.com/",
-  ford: "https://www.ford.com/",
-  coned: "https://www.coned.com/",
+  tesla: "tesla://",
+  ford: "shortcuts://run-shortcut?name=Ford%20Credit",
+  coned: "shortcuts://run-shortcut?name=Con%20Ed",
   spotify: "https://open.spotify.com/",
   amazon: "https://www.amazon.com/",
   optimum: "https://www.optimum.net/",
@@ -44,7 +45,7 @@ const LINKS = {
   peacock: "https://www.peacocktv.com/",
   walmart: "https://www.walmart.com/",
   icloud: "https://www.icloud.com/",
-  apple: "https://support.apple.com/",
+  apple: "shortcuts://run-shortcut?name=Apple%20Support",
   gopro: "https://www.gopro.com/",
   companycam: "https://companycam.com/",
   uber: "https://www.uber.com/",
@@ -466,6 +467,25 @@ function addPostedLine(parent, checking, size) {
   return posted
 }
 
+// One compact meta line for Chase 2701 under Amex checking. Not used on small.
+function addChaseCheckingLine(parent, data, size) {
+  const acct = data && data.chase_checking
+  if (!acct) return null
+  const row = parent.addStack()
+  row.layoutHorizontally()
+  row.centerAlignContent()
+  const pendingAmt = Number(acct.pending) || 0
+  let text = "Chase checking  " + formatMoney(acct.current)
+  if (pendingAmt) text += "  +" + formatMoney(pendingAmt) + " pending"
+  const line = row.addText(text)
+  line.font = Font.systemFont(size || 11)
+  line.textColor = COLORS.meta
+  line.lineLimit = 1
+  line.minimumScaleFactor = 0.7
+  setTapURL(row, LINKS.chase)
+  return row
+}
+
 function addBillRow(parent, bill, compact) {
   if (isCredited(bill)) return null
   const row = parent.addStack()
@@ -539,9 +559,34 @@ function addDivider(parent, width) {
   parent.addSpacer(6)
 }
 
-function addFlowBar(parent, inAmt, outAmt, width) {
-  const inVal = Math.max(0, Number(inAmt) || 0)
-  const outVal = Math.max(0, Number(outAmt) || 0)
+function monthFlow(data) {
+  const src = data && typeof data === "object" ? data : {}
+  const month = String(src.month || "").trim()
+  const postedIn = Number(src.month_in) || 0
+  const postedOut = Number(src.month_out) || 0
+  const pendIn = Number(src.month_pending_in) || 0
+  const pendOut = Number(src.month_pending_out) || 0
+  return {
+    month,
+    postedIn,
+    postedOut,
+    pendIn,
+    pendOut,
+    inVal: Math.max(0, postedIn + pendIn),
+    outVal: Math.max(0, postedOut + pendOut)
+  }
+}
+
+function flowLabel(prefix, posted, pending) {
+  const base = prefix + formatMoney(posted)
+  if (pending) return base + " + " + formatMoney(pending) + " pending"
+  return base
+}
+
+function addFlowBar(parent, data, width) {
+  const flow = monthFlow(data)
+  const inVal = flow.inVal
+  const outVal = flow.outVal
   const total = inVal + outVal
   const barW = Math.max(80, width)
   const barH = 6
@@ -549,13 +594,14 @@ function addFlowBar(parent, inAmt, outAmt, width) {
   const labels = parent.addStack()
   labels.layoutHorizontally()
   labels.centerAlignContent()
-  const inL = labels.addText("In  " + formatMoney(inVal))
+  const inPrefix = flow.month ? flow.month + " in " : "In "
+  const inL = labels.addText(flowLabel(inPrefix, flow.postedIn, flow.pendIn))
   inL.font = Font.semiboldSystemFont(11)
   inL.textColor = COLORS.moneyIn
   inL.lineLimit = 1
   inL.minimumScaleFactor = 0.7
   labels.addSpacer()
-  const outL = labels.addText("Out  " + formatMoney(outVal))
+  const outL = labels.addText(flowLabel("Out ", flow.postedOut, flow.pendOut))
   outL.font = Font.semiboldSystemFont(11)
   outL.textColor = COLORS.moneyOut
   outL.lineLimit = 1
@@ -757,7 +803,6 @@ function makeFullWidget(data, fromCache, family, cardsData, cardsFromCache) {
   const bills = data ? sortBills(widgetVisibleBills(data.bills)) : []
   const manuals = billsOfKind(bills, "Manual")
   const autopay = billsOfKind(bills, "Autopay")
-  const outTotal = sumAmounts(billsInTotals(bills), "amount")
   const cards = cardsData ? sortCards(cardsData.cards) : []
   const dueWidth = 52
   // Wide extraLarge: three columns (checking | bills | cards). Bills may
@@ -845,12 +890,15 @@ function makeFullWidget(data, fromCache, family, cardsData, cardsFromCache) {
       })
     }
 
+    parent.addSpacer(3)
+    addChaseCheckingLine(parent, data, 11)
+
     addDivider(parent, width)
     addLeftoverRow(parent, "After scheduled", checking.after_scheduled)
     parent.addSpacer(3)
     addLeftoverRow(parent, "After rent", checking.after_rent)
     addDivider(parent, width)
-    addFlowBar(parent, combinedBalance(checking), outTotal, width)
+    addFlowBar(parent, data, width)
   }
 
   function addBillsPanel(parent, rows, width, split) {
@@ -986,6 +1034,8 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
         line.minimumScaleFactor = 0.8
       })
     }
+    widget.addSpacer(3)
+    addChaseCheckingLine(widget, data, 11)
     widget.addSpacer(10)
     const metrics = widget.addStack()
     metrics.layoutHorizontally()
@@ -993,6 +1043,8 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
     addMetricColumn(metrics, "After scheduled", formatMoney(checking.after_scheduled), 18)
     metrics.addSpacer()
     addMetricColumn(metrics, "After rent", formatMoney(checking.after_rent), 18)
+    widget.addSpacer(8)
+    addFlowBar(widget, data, Math.max(200, contentWidth(family) - 32))
   } else if (isSmall) {
     addPostedLine(widget, checking, 22)
     addPendingLine(widget, checking, 11)
@@ -1008,6 +1060,8 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
     left.layoutVertically()
     addPostedLine(left, checking, 22)
     addPendingLine(left, checking, 11)
+    left.addSpacer(2)
+    addChaseCheckingLine(left, data, 10)
 
     body.addSpacer(12)
 
