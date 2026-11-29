@@ -90,7 +90,9 @@ async function loadJobs() {
 function rowLimit(family) {
   if (family === "small") return 4
   if (family === "large") return 10
-  return 4
+  if (family === "extraLarge") return 20
+  if (family === "medium") return 4
+  return 20
 }
 
 function openLabel(job) {

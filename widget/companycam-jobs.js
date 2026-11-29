@@ -91,7 +91,9 @@ async function loadJobs() {
 function rowLimit(family) {
   if (family === "small") return 4
   if (family === "large") return 10
-  return 4
+  if (family === "extraLarge") return 20
+  if (family === "medium") return 4
+  return 20
 }
 
 function openLabel(job) {
@@ -144,7 +146,7 @@ function makeWidget(data, fromCache, family) {
   header.layoutHorizontally()
   header.centerAlignContent()
 
-  const title = header.addText("Jobs")
+  const title = header.addText("Service Calls")
   title.font = Font.boldSystemFont(20)
   title.textColor = COLORS.title
   header.addSpacer()
