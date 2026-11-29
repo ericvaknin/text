@@ -1,13 +1,13 @@
 // CompanyCam Jobs — Scriptable widget
 // Shows Service Call jobs from:
-// the private CompanyCam-Widget-Data repo (jobs.json)
+// the private CompanyCam-Widget-Data repo (service-calls.json)
 // This list is a snapshot. It does not update itself until that file is republished.
 // Tap a job to open its open tasks in Scriptable.
 
 // Paste your CompanyCam-Widget-Data token between the quotes below:
 const MY_TOKEN = "PASTE_TOKEN_HERE"
 
-const FEED_URL = "https://api.github.com/repos/ericvaknin/CompanyCam-Widget-Data/contents/jobs.json"
+const FEED_URL = "https://api.github.com/repos/ericvaknin/CompanyCam-Widget-Data/contents/service-calls.json"
 const CACHE_NAME = "companycam-jobs-cache.json"
 
 const COLORS = {
