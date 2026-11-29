@@ -583,6 +583,18 @@ function flowLabel(prefix, posted, pending) {
   return base
 }
 
+function monthBreakdownURL(view) {
+  const name = encodeURIComponent(Script.name() || "")
+  if (!name) return null
+  return "scriptable:///run/" + name + "?view=" + encodeURIComponent(view)
+}
+
+function setMonthBreakdownTap(stack, view) {
+  if (!stack) return
+  const href = monthBreakdownURL(view)
+  if (href) stack.url = href
+}
+
 function addFlowBar(parent, data, width) {
   const flow = monthFlow(data)
   const inVal = flow.inVal
@@ -595,17 +607,25 @@ function addFlowBar(parent, data, width) {
   labels.layoutHorizontally()
   labels.centerAlignContent()
   const inPrefix = flow.month ? flow.month + " in " : "In "
-  const inL = labels.addText(flowLabel(inPrefix, flow.postedIn, flow.pendIn))
+  const inStack = labels.addStack()
+  inStack.layoutHorizontally()
+  inStack.centerAlignContent()
+  const inL = inStack.addText(flowLabel(inPrefix, flow.postedIn, flow.pendIn))
   inL.font = Font.semiboldSystemFont(11)
   inL.textColor = COLORS.moneyIn
   inL.lineLimit = 1
   inL.minimumScaleFactor = 0.7
+  setMonthBreakdownTap(inStack, "in")
   labels.addSpacer()
-  const outL = labels.addText(flowLabel("Out ", flow.postedOut, flow.pendOut))
+  const outStack = labels.addStack()
+  outStack.layoutHorizontally()
+  outStack.centerAlignContent()
+  const outL = outStack.addText(flowLabel("Out ", flow.postedOut, flow.pendOut))
   outL.font = Font.semiboldSystemFont(11)
   outL.textColor = COLORS.moneyOut
   outL.lineLimit = 1
   outL.minimumScaleFactor = 0.7
+  setMonthBreakdownTap(outStack, "out")
 
   parent.addSpacer(6)
   const bar = parent.addStack()
@@ -1103,7 +1123,114 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
   return widget
 }
 
+function formatMonthDay(iso) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return iso || ""
+  const month = MONTHS[Number(m[2]) - 1] || m[2]
+  return month + " " + String(Number(m[3]))
+}
+
+function queryView() {
+  try {
+    const q = args.queryParameters || {}
+    const v = String(q.view || "").trim().toLowerCase()
+    if (v === "in" || v === "out") return v
+  } catch (e) {}
+  return null
+}
+
+function monthBreakdownItems(data, view) {
+  if (!data) return []
+  const key = view === "out" ? "month_out_items" : "month_in_items"
+  const rows = Array.isArray(data[key]) ? data[key] : []
+  return rows.slice().sort((a, b) => {
+    const da = String((a && a.date) || "")
+    const db = String((b && b.date) || "")
+    if (da !== db) return da < db ? 1 : -1
+    const pa = a && a.pending ? 0 : 1
+    const pb = b && b.pending ? 0 : 1
+    if (pa !== pb) return pa - pb
+    return String((a && a.description) || "").localeCompare(String((b && b.description) || ""))
+  })
+}
+
+async function showMonthBreakdown(data, view, fromCache) {
+  const table = new UITable()
+  table.showSeparators = true
+  const flow = monthFlow(data)
+  const items = monthBreakdownItems(data, view)
+  const isOut = view === "out"
+  const posted = isOut ? flow.postedOut : flow.postedIn
+  const pending = isOut ? flow.pendOut : flow.pendIn
+  const month = flow.month || "This month"
+
+  const header = new UITableRow()
+  header.isHeader = true
+  let heading = isOut
+    ? month + " out  " + flowLabel("", posted, pending)
+    : month + " in  " + flowLabel("", posted, pending)
+  if (data && data.updated) {
+    heading += "  ·  " + data.updated + (fromCache ? "  (cached)" : "")
+  }
+  header.addText(heading.trim())
+  table.addRow(header)
+
+  const intro = new UITableRow()
+  intro.height = 40
+  const introCell = intro.addText(
+    items.length ? items.length + " items  ·  grouped by date" : "No items for this month.",
+    "Tap Done to close"
+  )
+  introCell.titleFont = Font.systemFont(13)
+  introCell.subtitleFont = Font.systemFont(12)
+  table.addRow(intro)
+
+  if (!data) {
+    const empty = new UITableRow()
+    empty.addText("Couldn't load finance data. Check your internet and try again.")
+    table.addRow(empty)
+    await table.present()
+    return
+  }
+
+  let lastDate = null
+  for (const item of items) {
+    const date = item && item.date
+    if (date && date !== lastDate) {
+      lastDate = date
+      const section = new UITableRow()
+      section.isHeader = true
+      section.addText(formatMonthDay(date))
+      table.addRow(section)
+    }
+    const row = new UITableRow()
+    row.height = 52
+    const tags = []
+    if (item.pending) tags.push("pending")
+    if (item.type === "credit" || Number(item.amount) < 0) tags.push("credit")
+    if (item.type === "debit") tags.push("bank")
+    if (item.type === "deposit") tags.push("deposit")
+    const subtitleParts = [item.account || "", tags.join(" · ")]
+    const cell = row.addText(item.description || "Item", subtitleParts.filter(Boolean).join("  ·  "))
+    cell.titleFont = Font.semiboldSystemFont(16)
+    cell.subtitleFont = Font.systemFont(12)
+    cell.widthWeight = 70
+    const amt = row.addText(formatMoney(item.amount))
+    amt.titleFont = Font.semiboldSystemFont(16)
+    amt.rightAligned = true
+    amt.widthWeight = 30
+    const n = Number(item.amount)
+    if (n < 0 || item.type === "credit") amt.titleColor = COLORS.moneyIn
+    else if (isOut) amt.titleColor = COLORS.moneyOut
+    else amt.titleColor = COLORS.moneyIn
+    table.addRow(row)
+  }
+
+  await table.present()
+}
+
 async function showTable(data, fromCache) {
+
   const table = new UITable()
   table.showSeparators = true
   const checking = data && data.checking ? data.checking : null
@@ -1203,7 +1330,9 @@ const { finance, cards } = await loadFeeds()
 if (config.runsInWidget) {
   Script.setWidget(makeWidget(finance.data, finance.fromCache, config.widgetFamily, cards.data, cards.fromCache))
 } else {
-  await showTable(finance.data, finance.fromCache)
+  const view = queryView()
+  if (view) await showMonthBreakdown(finance.data, view, finance.fromCache)
+  else await showTable(finance.data, finance.fromCache)
 }
 
 Script.complete()
