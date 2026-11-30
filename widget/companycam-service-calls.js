@@ -101,6 +101,19 @@ function openLabel(job) {
   return String(job.open)
 }
 
+function isWaiting(job) {
+  const status = String((job && job.status) || "").toLowerCase()
+  return status.indexOf("waiting for us") !== -1
+}
+
+function rowSubtitle(job) {
+  const parts = []
+  if (isWaiting(job)) parts.push("Waiting")
+  const countText = openLabel(job)
+  if (countText) parts.push(countText + " open")
+  return parts.join("  ·  ")
+}
+
 function jobKey(job) {
   if (!job) return ""
   const url = String(job.url || "")
@@ -195,9 +208,19 @@ function makeWidget(data, fromCache, family) {
     name.lineLimit = 1
     name.minimumScaleFactor = 0.8
 
+    const waiting = isWaiting(job)
     const countText = openLabel(job)
-    if (countText) {
+    if (waiting || countText) {
       row.addSpacer()
+    }
+    if (waiting) {
+      const tag = row.addText("Waiting")
+      tag.font = Font.systemFont(isSmall ? 12 : 13)
+      tag.textColor = COLORS.meta
+      tag.lineLimit = 1
+    }
+    if (countText) {
+      if (waiting) row.addSpacer(6)
       const count = row.addText(countText)
       count.font = countFont
       count.textColor = COLORS.meta
@@ -228,7 +251,12 @@ async function showJobDetail(job, data, fromCache) {
 
   const header = new UITableRow()
   header.isHeader = true
-  header.addText(job.name || "Untitled")
+  const statusLabel = isWaiting(job) ? "Waiting for us" : ""
+  if (statusLabel) {
+    header.addText(job.name || "Untitled", statusLabel)
+  } else {
+    header.addText(job.name || "Untitled")
+  }
   table.addRow(header)
 
   const open = new UITableRow()
@@ -298,8 +326,7 @@ async function showTable(data, fromCache) {
     const row = new UITableRow()
     row.dismissOnSelect = true
     row.height = 44
-    const countText = openLabel(job)
-    const subtitle = countText ? (countText + " open") : ""
+    const subtitle = rowSubtitle(job)
     const cell = row.addText(job.name || "Untitled", subtitle)
     cell.titleFont = Font.semiboldSystemFont(16)
     cell.subtitleFont = Font.systemFont(12)
