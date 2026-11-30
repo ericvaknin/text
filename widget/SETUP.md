@@ -41,3 +41,20 @@ Shows jobs that have an open Materials List in CompanyCam (items still in Unsort
 6. Edit the widget and set **Script** to **Materials**, then tap **Done**.
 
 To see the full list, open Scriptable and tap the **Materials** script. Tap a job to open it in CompanyCam.
+
+## Email Briefs widget
+
+Shows Donna's latest morning and nightly Gmail inbox summaries. Use the Extra Large size for a two-column layout (morning on the left, nightly on the right).
+
+1. Open Safari and go to this page (it is the script):
+   https://raw.githubusercontent.com/ericvaknin/text/main/widget/email-briefs.js
+   (GitHub Pages: https://ericvaknin.github.io/text/widget/email-briefs.js)
+2. Tap the text, choose **Select All**, then **Copy**.
+3. Open Scriptable and tap the **+** button to create a new script (do not overwrite your other scripts).
+4. Paste the text.
+5. At the top, paste your Email-Widget-Data GitHub token between the quotes on the `const MY_TOKEN = "PASTE_TOKEN_HERE"` line.
+6. Tap the name at the top and name it **Email Briefs**, then save it.
+7. On your Home Screen, press and hold an empty area, tap **+**, search for **Scriptable**, and add a Scriptable widget. Extra Large is the two-column layout.
+8. Edit the widget and set **Script** to **Email Briefs**, then tap **Done**.
+
+To read the full briefs, open Scriptable and tap the **Email Briefs** script.
