@@ -17,6 +17,7 @@ const FEED_FILE = "briefs.json"
 const FEED_URL = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" + FEED_FILE
 const CACHE_NAME = "email-briefs-cache.json"
 const TOKEN_KEY = "emailBriefsToken"
+const TAP_URL = "readdle-spark://"  // tapping the widget opens Spark
 
 const COLORS = {
   bg: new Color("#0E0E10"),
@@ -234,6 +235,7 @@ function addBrief(parent, brief, family) {
 function makeWidget(data, fromCache, family) {
   const widget = new ListWidget()
   widget.backgroundColor = COLORS.bg
+  widget.url = TAP_URL
   const pad = family === "small" ? 8 : (isWideFamily(family) || isTallFamily(family) ? 12 : 10)
   widget.setPadding(pad, pad, pad, pad)
 
