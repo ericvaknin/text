@@ -1,12 +1,14 @@
 // Email Briefs — Scriptable widget
-// Shows Donna's latest morning and nightly Gmail inbox summaries from:
+// Shows Donna's latest Gmail inbox summary from:
 // the private Email-Widget-Data repo (briefs.json)
 // This is a snapshot. It does not update itself until that file is republished.
+// Each refresh replaces whatever was shown before (one morning brief,
+// nightly brief, or update — never stacked together).
 //
-// Sizes: small, medium, and large stack the briefs. extraLarge (and
-// systemExtraLarge) is a wide two-column layout: morning on the left,
-// nightly on the right. extraLargePortrait (and systemExtraLargePortrait)
-// is taller and stacks the briefs. Unrecognized families fall back to large.
+// Sizes: small, medium, large, and extraLargePortrait (and
+// systemExtraLargePortrait) show the latest brief. extraLarge (and
+// systemExtraLarge) uses a wider layout with a higher bullet limit.
+// Unrecognized families fall back to large.
 
 // Paste your Email-Widget-Data token between the quotes below:
 const MY_TOKEN = "PASTE_TOKEN_HERE"
@@ -123,25 +125,45 @@ function bulletLineLimit(family) {
   return 3
 }
 
-function briefKind(brief) {
-  const title = String((brief && brief.title) || "").toLowerCase()
-  if (title.indexOf("morning") !== -1) return "morning"
-  if (title.indexOf("night") !== -1) return "nightly"
-  return ""
+function parseBriefTime(value, now) {
+  const m = String(value || "").trim().match(/^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+)?(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+  if (!m) return null
+  const weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+  let hour = parseInt(m[2], 10) % 12
+  if (String(m[4]).toUpperCase() === "PM") hour += 12
+  const minute = parseInt(m[3], 10)
+  const candidate = new Date(now.getTime())
+  candidate.setHours(hour, minute, 0, 0)
+  if (m[1]) {
+    const target = weekdays.indexOf(m[1].slice(0, 3).toLowerCase())
+    let guard = 0
+    while (candidate.getDay() !== target && guard < 8) {
+      candidate.setDate(candidate.getDate() - 1)
+      guard++
+    }
+    if (candidate.getDay() !== target) return null
+    if (candidate > now) candidate.setDate(candidate.getDate() - 7)
+  } else if (candidate > now) {
+    candidate.setDate(candidate.getDate() - 1)
+  }
+  return candidate
 }
 
-function pickBriefs(data) {
+function pickLatestBrief(data) {
   const list = data && Array.isArray(data.briefs) ? data.briefs : []
-  let morning = null
-  let nightly = null
-  const other = []
-  for (const brief of list) {
-    const kind = briefKind(brief)
-    if (kind === "morning" && !morning) morning = brief
-    else if (kind === "nightly" && !nightly) nightly = brief
-    else other.push(brief)
+  if (list.length === 0) return null
+  if (list.length === 1) return list[0]
+  const now = new Date()
+  let best = list[0]
+  let bestTime = parseBriefTime(best && best.time, now)
+  for (let i = 1; i < list.length; i++) {
+    const t = parseBriefTime(list[i] && list[i].time, now)
+    if (t && (!bestTime || t > bestTime)) {
+      best = list[i]
+      bestTime = t
+    }
   }
-  return { morning, nightly, other, all: list }
+  return best
 }
 
 function updatedLabel(data, fromCache) {
@@ -248,41 +270,14 @@ function makeWidget(data, fromCache, family) {
     return widget
   }
 
-  const picked = pickBriefs(data)
-  if (picked.all.length === 0) {
+  const brief = pickLatestBrief(data)
+  if (!brief) {
     addPlaceholder(widget, "No briefs yet.", family)
     widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000)
     return widget
   }
 
-  if (isWideFamily(family)) {
-    const cols = widget.addStack()
-    cols.layoutHorizontally()
-    cols.topAlignContent()
-    const left = cols.addStack()
-    left.layoutVertically()
-    addBrief(left, picked.morning, family)
-    cols.addSpacer(16)
-    const right = cols.addStack()
-    right.layoutVertically()
-    addBrief(right, picked.nightly, family)
-  } else if (family === "small") {
-    const latest = picked.nightly || picked.morning || picked.all[0]
-    addBrief(widget, latest, family)
-  } else {
-    if (picked.morning) {
-      addBrief(widget, picked.morning, family)
-    }
-    if (picked.morning && picked.nightly) {
-      widget.addSpacer(10)
-    }
-    if (picked.nightly) {
-      addBrief(widget, picked.nightly, family)
-    }
-    if (!picked.morning && !picked.nightly) {
-      addBrief(widget, picked.all[0], family)
-    }
-  }
+  addBrief(widget, brief, family)
 
   widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000)
   return widget
@@ -291,13 +286,7 @@ function makeWidget(data, fromCache, family) {
 async function showTable(data, fromCache) {
   const table = new UITable()
   table.showSeparators = true
-  const picked = pickBriefs(data)
-  const briefs = []
-  if (picked.morning) briefs.push(picked.morning)
-  if (picked.nightly) briefs.push(picked.nightly)
-  if (briefs.length === 0) {
-    for (const brief of picked.all) briefs.push(brief)
-  }
+  const brief = pickLatestBrief(data)
 
   const header = new UITableRow()
   header.isHeader = true
@@ -314,13 +303,11 @@ async function showTable(data, fromCache) {
     const empty = new UITableRow()
     empty.addText("Couldn't load briefs. Check your internet and try again.")
     table.addRow(empty)
-  } else if (briefs.length === 0) {
+  } else if (!brief) {
     const empty = new UITableRow()
     empty.addText("No briefs yet.")
     table.addRow(empty)
-  }
-
-  for (const brief of briefs) {
+  } else {
     const titleRow = new UITableRow()
     titleRow.isHeader = true
     titleRow.height = 44
