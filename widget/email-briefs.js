@@ -5,6 +5,12 @@
 // Each refresh replaces whatever was shown before (one morning brief,
 // nightly brief, or update — never stacked together).
 //
+// The top line is the brief title and time (for example
+// "Morning brief · Mon 7:00 AM"). Section headings in the
+// feed, including per-account labels, are not shown; only
+// bullets are listed. Filler lines such as "Nothing new
+// overnight" are omitted when other sections have real items.
+//
 // Sizes: small, medium, large, and extraLargePortrait (and
 // systemExtraLargePortrait) show the latest brief. extraLarge (and
 // systemExtraLarge) uses a wider layout with a higher bullet limit.
@@ -166,35 +172,43 @@ function pickLatestBrief(data) {
   return best
 }
 
-function updatedLabel(data, fromCache) {
-  if (!data) return "Unavailable"
-  const stamp = data.updated ? String(data.updated) : ""
-  if (!stamp) return fromCache ? "cached" : ""
-  return stamp + (fromCache ? " · cached" : "")
+function isFillerBullet(text) {
+  const t = String(text || "").trim().toLowerCase().replace(/[.…]+$/, "")
+  return (
+    t === "nothing new" ||
+    t === "nothing new overnight" ||
+    t === "nothing to report" ||
+    t === "no new mail" ||
+    t === "no new email" ||
+    t === "no new emails" ||
+    t === "no new messages" ||
+    t === "no new mail overnight" ||
+    t === "no new emails overnight" ||
+    t === "no new messages overnight"
+  )
 }
 
-function addHeader(widget, data, fromCache, family) {
-  const header = widget.addStack()
-  header.layoutHorizontally()
-  header.centerAlignContent()
-
-  const titleSize = family === "small" ? 15 : 20
-  const title = header.addText(family === "small" ? "Briefs" : "Email Briefs")
-  title.font = Font.boldSystemFont(titleSize)
-  title.textColor = COLORS.title
-  title.lineLimit = 1
-  title.minimumScaleFactor = 0.8
-  header.addSpacer()
-
-  const metaText = updatedLabel(data, fromCache)
-  if (metaText) {
-    const meta = header.addText(metaText)
-    meta.font = Font.systemFont(family === "small" ? 10 : 12)
-    meta.textColor = COLORS.meta
-    meta.lineLimit = 1
-    meta.minimumScaleFactor = 0.8
-    meta.rightAlignText()
+function collectBullets(brief) {
+  // Headings (including per-account labels) are ignored. Filler
+  // bullets such as "Nothing new overnight" are dropped when any
+  // section has a real item, so older feeds still render compactly.
+  const sections = Array.isArray(brief && brief.sections) ? brief.sections : []
+  const real = []
+  const filler = []
+  for (const section of sections) {
+    const bullets = section && Array.isArray(section.bullets) ? section.bullets : []
+    for (const item of bullets) {
+      const text = String(item)
+      if (!text.trim()) continue
+      if (isFillerBullet(text)) filler.push(text)
+      else real.push(text)
+    }
   }
+  return real.length ? real : filler
+}
+
+function briefTitleLine(brief) {
+  return (brief.title || "Brief") + (brief.time ? " · " + brief.time : "")
 }
 
 function addPlaceholder(parent, message, family) {
@@ -212,40 +226,28 @@ function addBrief(parent, brief, family) {
   }
 
   const isSmall = family === "small"
-  const titleSize = isSmall ? 13 : 15
+  const titleSize = isSmall ? 15 : 20
   const bodySize = isSmall ? 11 : 12
   const maxBullets = bulletLimit(family)
   const lineLimit = bulletLineLimit(family)
 
-  const heading = parent.addText((brief.title || "Brief") + (brief.time ? "  ·  " + brief.time : ""))
+  const heading = parent.addText(briefTitleLine(brief))
   heading.font = Font.boldSystemFont(titleSize)
   heading.textColor = COLORS.title
   heading.lineLimit = 1
   heading.minimumScaleFactor = 0.8
 
-  const sections = Array.isArray(brief.sections) ? brief.sections : []
+  const bullets = collectBullets(brief)
   let used = 0
-  for (const section of sections) {
+  if (bullets.length) parent.addSpacer(isSmall ? 3 : 5)
+  for (const item of bullets) {
     if (used >= maxBullets) break
-    parent.addSpacer(isSmall ? 3 : 5)
-    const label = String((section && section.heading) || "").trim()
-    if (label) {
-      const sectionTitle = parent.addText(label)
-      sectionTitle.font = Font.semiboldSystemFont(bodySize)
-      sectionTitle.textColor = COLORS.heading
-      sectionTitle.lineLimit = 1
-      sectionTitle.minimumScaleFactor = 0.8
-    }
-    const bullets = section && Array.isArray(section.bullets) ? section.bullets : []
-    for (const item of bullets) {
-      if (used >= maxBullets) break
-      const line = parent.addText("• " + String(item))
-      line.font = Font.systemFont(bodySize)
-      line.textColor = COLORS.body
-      line.lineLimit = lineLimit
-      line.minimumScaleFactor = 0.75
-      used++
-    }
+    const line = parent.addText("• " + String(item))
+    line.font = Font.systemFont(bodySize)
+    line.textColor = COLORS.body
+    line.lineLimit = lineLimit
+    line.minimumScaleFactor = 0.75
+    used++
   }
 
   if (used === 0) {
@@ -260,9 +262,6 @@ function makeWidget(data, fromCache, family) {
   widget.url = TAP_URL
   const pad = family === "small" ? 8 : (isWideFamily(family) || isTallFamily(family) ? 12 : 10)
   widget.setPadding(pad, pad, pad, pad)
-
-  addHeader(widget, data, fromCache, family)
-  widget.addSpacer(8)
 
   if (!data) {
     addPlaceholder(widget, "Couldn't load briefs.", family)
@@ -290,11 +289,14 @@ async function showTable(data, fromCache) {
 
   const header = new UITableRow()
   header.isHeader = true
-  let heading = "Email Briefs"
-  if (data && data.updated) {
-    heading = "Email Briefs  ·  " + data.updated + (fromCache ? "  (cached)" : "")
-  } else if (!data) {
-    heading = "Email Briefs  ·  couldn't load"
+  let heading
+  if (!data) {
+    heading = "Couldn't load briefs"
+  } else if (!brief) {
+    heading = "No briefs yet"
+  } else {
+    heading = briefTitleLine(brief)
+    if (fromCache) heading += "  (cached)"
   }
   header.addText(heading)
   table.addRow(header)
@@ -308,45 +310,18 @@ async function showTable(data, fromCache) {
     empty.addText("No briefs yet.")
     table.addRow(empty)
   } else {
-    const titleRow = new UITableRow()
-    titleRow.isHeader = true
-    titleRow.height = 44
-    const titleText = (brief.title || "Brief") + (brief.time ? "  ·  " + brief.time : "")
-    const titleCell = titleRow.addText(titleText)
-    titleCell.titleFont = Font.boldSystemFont(16)
-    table.addRow(titleRow)
-
-    const sections = Array.isArray(brief.sections) ? brief.sections : []
-    if (sections.length === 0) {
+    const bullets = collectBullets(brief)
+    if (bullets.length === 0) {
       const empty = new UITableRow()
       empty.addText("No items in this brief.")
       table.addRow(empty)
     }
-    for (const section of sections) {
-      const bullets = section && Array.isArray(section.bullets) ? section.bullets : []
-      const headingText = String((section && section.heading) || "").trim()
-      if (headingText && bullets.length === 0) {
-        const row = new UITableRow()
-        row.height = 36
-        const cell = row.addText(headingText)
-        cell.titleFont = Font.semiboldSystemFont(15)
-        table.addRow(row)
-      }
-      for (let i = 0; i < bullets.length; i++) {
-        const row = new UITableRow()
-        const text = "• " + String(bullets[i])
-        if (i === 0 && headingText) {
-          row.height = 60
-          const cell = row.addText(headingText, text)
-          cell.titleFont = Font.semiboldSystemFont(15)
-          cell.subtitleFont = Font.systemFont(13)
-        } else {
-          row.height = 44
-          const cell = row.addText(text)
-          cell.titleFont = Font.systemFont(14)
-        }
-        table.addRow(row)
-      }
+    for (const item of bullets) {
+      const row = new UITableRow()
+      row.height = 44
+      const cell = row.addText("• " + String(item))
+      cell.titleFont = Font.systemFont(14)
+      table.addRow(row)
     }
   }
 
