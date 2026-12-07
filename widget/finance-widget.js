@@ -15,6 +15,12 @@
 // Taps: on medium, large, extraLarge, and extraLargePortrait, each bill row
 // and each card row has its own URL (see LINKS below). Small widgets only
 // support one widget-level URL, which opens LINKS.default.
+//
+// Cash (Dec 7, 2026): a temporary "Cash" account from finance.json `cash`
+// (cash in and out that never hits a linked bank or card). Shown as one
+// compact line with its balance next to Amex checking 7897 and Chase 2701
+// on small, medium, large, extraLarge, and extraLargePortrait. Hidden when
+// the cash field is missing.
 
 // Paste your Finance-Widget-Data token between the quotes below:
 const MY_TOKEN = ""
@@ -467,6 +473,33 @@ function addPostedLine(parent, checking, size) {
   return posted
 }
 
+// Temporary Cash account (finance.json `cash`). Returns null when missing
+// so every layout can skip the row.
+function cashAccount(data) {
+  const cash = data && data.cash
+  if (!cash || typeof cash !== "object" || Array.isArray(cash)) return null
+  const balance = cash.balance
+  if (balance == null || balance === "" || !isFinite(Number(balance))) return null
+  return cash
+}
+
+// One compact meta line for Cash, styled like the Chase 2701 line, placed
+// right under it (under Amex checking on small, which has no Chase line).
+function addCashLine(parent, data, size) {
+  const cash = cashAccount(data)
+  if (!cash) return null
+  const row = parent.addStack()
+  row.layoutHorizontally()
+  row.centerAlignContent()
+  const name = String(cash.name || "Cash (temporary)").trim() || "Cash (temporary)"
+  const line = row.addText(name + "  " + formatMoney(cash.balance))
+  line.font = Font.systemFont(size || 11)
+  line.textColor = COLORS.meta
+  line.lineLimit = 1
+  line.minimumScaleFactor = 0.7
+  return row
+}
+
 // One compact meta line for Chase 2701 under Amex checking. Not used on small.
 function addChaseCheckingLine(parent, data, size) {
   const acct = data && data.chase_checking
@@ -912,6 +945,10 @@ function makeFullWidget(data, fromCache, family, cardsData, cardsFromCache) {
 
     parent.addSpacer(3)
     addChaseCheckingLine(parent, data, 11)
+    if (cashAccount(data)) {
+      parent.addSpacer(2)
+      addCashLine(parent, data, 11)
+    }
 
     addDivider(parent, width)
     addLeftoverRow(parent, "After scheduled", checking.after_scheduled)
@@ -1056,6 +1093,10 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
     }
     widget.addSpacer(3)
     addChaseCheckingLine(widget, data, 11)
+    if (cashAccount(data)) {
+      widget.addSpacer(2)
+      addCashLine(widget, data, 11)
+    }
     widget.addSpacer(10)
     const metrics = widget.addStack()
     metrics.layoutHorizontally()
@@ -1068,6 +1109,10 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
   } else if (isSmall) {
     addPostedLine(widget, checking, 22)
     addPendingLine(widget, checking, 11)
+    if (cashAccount(data)) {
+      widget.addSpacer(2)
+      addCashLine(widget, data, 10)
+    }
     widget.addSpacer(5)
     addMetricColumn(widget, "After rent", formatMoney(checking.after_rent), 16)
   } else {
@@ -1082,6 +1127,10 @@ function makeWidget(data, fromCache, family, cardsData, cardsFromCache) {
     addPendingLine(left, checking, 11)
     left.addSpacer(2)
     addChaseCheckingLine(left, data, 10)
+    if (cashAccount(data)) {
+      left.addSpacer(2)
+      addCashLine(left, data, 10)
+    }
 
     body.addSpacer(12)
 
@@ -1210,6 +1259,7 @@ async function showMonthBreakdown(data, view, fromCache) {
     if (item.type === "credit" || Number(item.amount) < 0) tags.push("credit")
     if (item.type === "debit") tags.push("bank")
     if (item.type === "deposit") tags.push("deposit")
+    if (item.type === "cash") tags.push("cash")
     const subtitleParts = [item.account || "", tags.join(" · ")]
     const cell = row.addText(item.description || "Item", subtitleParts.filter(Boolean).join("  ·  "))
     cell.titleFont = Font.semiboldSystemFont(16)
@@ -1284,6 +1334,19 @@ async function showTable(data, fromCache) {
     const empty = new UITableRow()
     empty.addText(data ? "No checking data." : "Couldn't load finance data. Check your internet and try again.")
     table.addRow(empty)
+  }
+
+  const cash = cashAccount(data)
+  if (cash) {
+    const cashRow = new UITableRow()
+    cashRow.height = 52
+    const monthName = String(cash.month || data.month || "This month").trim()
+    const detail = monthName + " in " + formatMoney(cash.month_in || 0) +
+      "  ·  out " + formatMoney(cash.month_out || 0)
+    const cell = cashRow.addText((cash.name || "Cash (temporary)") + "  " + formatMoney(cash.balance), detail)
+    cell.titleFont = Font.semiboldSystemFont(16)
+    cell.subtitleFont = Font.systemFont(12)
+    table.addRow(cashRow)
   }
 
   const section = new UITableRow()
