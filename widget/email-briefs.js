@@ -261,12 +261,21 @@ function addBrief(parent, brief, family) {
   titleRow.layoutHorizontally()
   titleRow.centerAlignContent()
   if (!isSingleTapFamily(family)) titleRow.url = SPARK_URL
-  const heading = titleRow.addText(briefTitleLine(brief))
+  // Brief title on the left, date and time pushed to the right.
+  const heading = titleRow.addText(brief.title || "Brief")
   heading.font = Font.boldSystemFont(titleSize)
   heading.textColor = COLORS.title
   heading.lineLimit = 1
   heading.minimumScaleFactor = 0.8
   titleRow.addSpacer()
+  if (brief.time) {
+    const when = titleRow.addText(brief.time)
+    when.font = Font.boldSystemFont(titleSize)
+    when.textColor = COLORS.title
+    when.lineLimit = 1
+    when.minimumScaleFactor = 0.6
+    when.rightAlignText()
+  }
 
   // Everything below the title opens the full brief in Scriptable.
   const body = parent.addStack()
