@@ -20,8 +20,8 @@
 // the rest of the widget, opens Scriptable and runs this script,
 // which shows the entire brief uncut in a scrollable view. Small
 // widgets allow only one tap target, so the whole small widget
-// opens the full brief. The body fills the widget's height from the
-// top; whatever doesn't fit is read in the full-brief view.
+// opens the full brief. The widget body keeps the original layout:
+// up to 6 bullets on medium, each up to 2 lines.
 
 // Leave MY_TOKEN blank. The GitHub token is stored in the Scriptable
 // Keychain (emailBriefsToken) the first time the script runs in the app.
@@ -141,96 +141,19 @@ function fullBriefURL() {
   return "scriptable:///run/" + encodeURIComponent(name)
 }
 
-function titleFontSize(family) {
-  return family === "small" ? 15 : 20
+function bulletLimit(family) {
+  if (family === "small") return 3
+  if (family === "medium") return 6
+  if (family === "large") return 10
+  if (isWideFamily(family)) return 12
+  if (isTallFamily(family)) return 16
+  return 10
 }
 
-function bodyFontSize(family) {
-  return family === "small" ? 11 : 12
-}
-
-function contentMetrics(family) {
-  // Approximate widget size in points, used to budget how many body
-  // lines fit. Medium (Eric's size) targets about 8 body lines at the
-  // 12pt body font: a 164pt-tall medium widget minus padding, the
-  // title line and the gap under the title.
-  const small = family === "small"
-  const pad = widgetPadding(family)
-  let h = 164
-  let w = 338
-  if (isWideFamily(family)) {
-    h = 354
-    w = 715
-  } else if (isTallFamily(family)) {
-    h = 540 // full-page 4x6
-  } else if (family === "large") {
-    h = 354
-  } else if (small) {
-    w = 158
-  }
-  const titleLine = Math.ceil(titleFontSize(family) * 1.25)
-  const bodyLine = Math.round(bodyFontSize(family) * 1.2)
-  const titleGap = small ? 3 : 5
-  const bulletGap = 2
-  return {
-    width: w - 2 * pad,
-    bodyLines: (h - 2 * pad - titleLine - titleGap) / bodyLine,
-    bulletGapLines: bulletGap / bodyLine
-  }
-}
-
-function widgetPadding(family) {
-  return family === "small" ? 8 : (isWideFamily(family) || isTallFamily(family) ? 12 : 10)
-}
-
-function charsPerLine(family) {
-  // Average character width for the system font is about 0.5em.
-  // Over-estimating would leave empty lines, so this stays close.
-  const m = contentMetrics(family)
-  const bulletIndent = bodyFontSize(family) * 0.9
-  return Math.max(12, Math.floor((m.width - bulletIndent) / (bodyFontSize(family) * 0.5)))
-}
-
-function estimateLines(text, perLine) {
-  const words = String(text).split(/\s+/).filter(Boolean)
-  let lines = 1
-  let col = 0
-  for (const word of words) {
-    const len = word.length
-    if (col === 0) {
-      col = len
-    } else if (col + 1 + len <= perLine) {
-      col += 1 + len
-    } else {
-      lines++
-      col = len
-    }
-    while (col > perLine) {
-      lines++
-      col -= perLine
-    }
-  }
-  return lines
-}
-
-function planBody(bullets, family) {
-  // Fills the body from the top: each bullet gets as many lines as it
-  // needs, and whatever is left flows to the next bullet. There is no
-  // per-bullet cap and no hint. Returns [{ text, lineLimit }].
-  const m = contentMetrics(family)
-  const perLine = charsPerLine(family)
-  const shown = []
-  let used = 0
-  for (let i = 0; i < bullets.length; i++) {
-    const gap = shown.length ? m.bulletGapLines : 0
-    const avail = Math.floor(m.bodyLines - used - gap + 0.05)
-    if (avail < 1) break
-    const need = estimateLines("\u2022 " + bullets[i], perLine)
-    const give = Math.min(need, avail)
-    shown.push({ text: String(bullets[i]), lineLimit: give })
-    used += give + gap
-  }
-  return shown
+function bulletLineLimit(family) {
+  if (family === "small") return 2
+  if (family === "medium") return 2
+  return 3
 }
 
 function parseBriefTime(value, now) {
@@ -321,49 +244,52 @@ function addPlaceholder(parent, message, family) {
   msg.minimumScaleFactor = 0.8
 }
 
-function addTitle(widget, text, family) {
-  // The title row is its own tap target (Spark) on medium and larger.
-  const row = widget.addStack()
-  row.layoutHorizontally()
-  row.centerAlignContent()
-  if (!isSingleTapFamily(family)) row.url = SPARK_URL
-  const heading = row.addText(text)
-  heading.font = Font.boldSystemFont(titleFontSize(family))
-  heading.textColor = COLORS.title
-  heading.lineLimit = 1
-  heading.minimumScaleFactor = 0.8
-  row.addSpacer()
-  return row
-}
-
-function addBrief(widget, brief, family) {
-  const isSmall = family === "small"
-  const bodySize = bodyFontSize(family)
-
-  addTitle(widget, briefTitleLine(brief), family)
-
-  // Everything below the title opens the full brief in Scriptable.
-  const body = widget.addStack()
-  body.layoutVertically()
-  const fullURL = fullBriefURL()
-  if (!isSingleTapFamily(family)) body.url = fullURL
-
-  const bullets = collectBullets(brief)
-  body.addSpacer(isSmall ? 3 : 5)
-  if (!bullets.length) {
-    addPlaceholder(body, "No items in this brief.", family)
+function addBrief(parent, brief, family) {
+  if (!brief) {
+    addPlaceholder(parent, "No brief yet.", family)
     return
   }
 
-  const plan = planBody(bullets, family)
-  plan.forEach((item, i) => {
-    if (i > 0) body.addSpacer(2)
-    const line = body.addText("\u2022 " + item.text)
+  const isSmall = family === "small"
+  const titleSize = isSmall ? 15 : 20
+  const bodySize = isSmall ? 11 : 12
+  const maxBullets = bulletLimit(family)
+  const lineLimit = bulletLineLimit(family)
+
+  // The title row is its own tap target (Spark) on medium and larger.
+  const titleRow = parent.addStack()
+  titleRow.layoutHorizontally()
+  titleRow.centerAlignContent()
+  if (!isSingleTapFamily(family)) titleRow.url = SPARK_URL
+  const heading = titleRow.addText(briefTitleLine(brief))
+  heading.font = Font.boldSystemFont(titleSize)
+  heading.textColor = COLORS.title
+  heading.lineLimit = 1
+  heading.minimumScaleFactor = 0.8
+  titleRow.addSpacer()
+
+  // Everything below the title opens the full brief in Scriptable.
+  const body = parent.addStack()
+  body.layoutVertically()
+  if (!isSingleTapFamily(family)) body.url = fullBriefURL()
+
+  const bullets = collectBullets(brief)
+  let used = 0
+  if (bullets.length) body.addSpacer(isSmall ? 3 : 5)
+  for (const item of bullets) {
+    if (used >= maxBullets) break
+    const line = body.addText("• " + String(item))
     line.font = Font.systemFont(bodySize)
     line.textColor = COLORS.body
-    line.lineLimit = item.lineLimit
-    line.minimumScaleFactor = 0.9
-  })
+    line.lineLimit = lineLimit
+    line.minimumScaleFactor = 0.75
+    used++
+  }
+
+  if (used === 0) {
+    body.addSpacer(4)
+    addPlaceholder(body, "No items in this brief.", family)
+  }
 }
 
 function makeWidget(data, fromCache, family) {
@@ -372,7 +298,7 @@ function makeWidget(data, fromCache, family) {
   // Tapping anywhere that isn't the title opens the full brief in
   // Scriptable. Small widgets have one tap target, so they do too.
   widget.url = fullBriefURL()
-  const pad = widgetPadding(family)
+  const pad = family === "small" ? 8 : (isWideFamily(family) || isTallFamily(family) ? 12 : 10)
   widget.setPadding(pad, pad, pad, pad)
 
   if (!data) {
