@@ -20,8 +20,10 @@
 // the rest of the widget, opens Scriptable and runs this script,
 // which shows the entire brief uncut in a scrollable view. Small
 // widgets allow only one tap target, so the whole small widget
-// opens the full brief. The widget body keeps the original layout:
-// up to 6 bullets on medium, each up to 2 lines.
+// opens the full brief. Body text size adapts: a short brief gets
+// larger text that fills the widget; a packed brief keeps the original
+// compact layout (up to 6 bullets on medium, each up to 2 lines,
+// shrinking to fit).
 
 // Leave MY_TOKEN blank. The GitHub token is stored in the Scriptable
 // Keychain (emailBriefsToken) the first time the script runs in the app.
@@ -244,6 +246,55 @@ function addPlaceholder(parent, message, family) {
   msg.minimumScaleFactor = 0.8
 }
 
+// Approximate widget size in points for this phone, used only to
+// estimate how big the body text can be. Text still shrinks to fit
+// (minimumScaleFactor), so an estimate that is a bit off is safe.
+function widgetSize(family) {
+  let sw = 393, sh = 852
+  try { const d = Device.screenSize(); sw = Math.min(d.width, d.height); sh = Math.max(d.width, d.height) } catch (e) {}
+  const k = sw / 393
+  const w = Math.round(338 * k)
+  if (family === "small") return { w: Math.round(158 * k), h: Math.round(158 * k) }
+  if (family === "medium") return { w, h: Math.round(158 * k) }
+  if (family === "large") return { w, h: Math.round(354 * k) }
+  if (isWideFamily(family)) return { w: Math.round(w * 2.1), h: Math.round(354 * k) }
+  if (isTallFamily(family)) return { w, h: Math.round(sh * 0.72) }
+  return { w, h: Math.round(354 * k) }
+}
+
+// Picks the body font size. A short brief gets larger text that fills
+// the widget height; a packed brief falls back to the original compact
+// size (12pt on medium, 11pt on small, each item up to 2 lines on
+// medium, shrinking to 75% to fit everything at a glance).
+function pickBodyLayout(bullets, family, titleSize, pad) {
+  const isSmall = family === "small"
+  const baseSize = isSmall ? 11 : 12
+  const baseLines = bulletLineLimit(family)
+  const maxSize = isSmall ? 15 : (family === "medium" ? 18 : 20)
+  const size = widgetSize(family)
+  const availW = size.w - pad * 2
+  const availH = size.h - pad * 2 - titleSize * 1.25 - (isSmall ? 3 : 5)
+  const items = bullets.slice(0, bulletLimit(family))
+  if (!items.length) return { font: baseSize, lineLimit: baseLines }
+  for (let f = maxSize; f > baseSize; f--) {
+    const charsPerLine = Math.max(8, Math.floor(availW / (f * 0.52)))
+    const lineH = f * 1.22
+    let total = 0
+    let maxNeeded = 1
+    for (const item of items) {
+      const len = String(item).length + 2
+      const needed = Math.max(1, Math.ceil(len / charsPerLine))
+      maxNeeded = Math.max(maxNeeded, needed)
+      total += needed
+    }
+    if (total * lineH <= availH) {
+      // Fits uncut at this size, so let each item use the lines it needs.
+      return { font: f, lineLimit: Math.max(baseLines, maxNeeded) }
+    }
+  }
+  return { font: baseSize, lineLimit: baseLines }
+}
+
 function addBrief(parent, brief, family) {
   if (!brief) {
     addPlaceholder(parent, "No brief yet.", family)
@@ -252,9 +303,8 @@ function addBrief(parent, brief, family) {
 
   const isSmall = family === "small"
   const titleSize = isSmall ? 15 : 20
-  const bodySize = isSmall ? 11 : 12
   const maxBullets = bulletLimit(family)
-  const lineLimit = bulletLineLimit(family)
+  const pad = family === "small" ? 8 : (isWideFamily(family) || isTallFamily(family) ? 12 : 10)
 
   // The title row is its own tap target (Spark) on medium and larger.
   const titleRow = parent.addStack()
@@ -283,14 +333,16 @@ function addBrief(parent, brief, family) {
   if (!isSingleTapFamily(family)) body.url = fullBriefURL()
 
   const bullets = collectBullets(brief)
+  const layout = pickBodyLayout(bullets, family, titleSize, pad)
   let used = 0
   if (bullets.length) body.addSpacer(isSmall ? 3 : 5)
   for (const item of bullets) {
     if (used >= maxBullets) break
+    if (used > 0 && layout.font > 13) body.addSpacer(Math.round(layout.font * 0.25))
     const line = body.addText("• " + String(item))
-    line.font = Font.systemFont(bodySize)
+    line.font = Font.systemFont(layout.font)
     line.textColor = COLORS.body
-    line.lineLimit = lineLimit
+    line.lineLimit = layout.lineLimit
     line.minimumScaleFactor = 0.75
     used++
   }
