@@ -20,8 +20,8 @@
 // the rest of the widget, opens Scriptable and runs this script,
 // which shows the entire brief uncut in a scrollable view. Small
 // widgets allow only one tap target, so the whole small widget
-// opens the full brief. When the body can't show everything, a
-// "Tap for full brief" hint appears at the bottom.
+// opens the full brief. The body fills the widget's height from the
+// top; whatever doesn't fit is read in the full-brief view.
 
 // Leave MY_TOKEN blank. The GitHub token is stored in the Scriptable
 // Keychain (emailBriefsToken) the first time the script runs in the app.
@@ -34,8 +34,6 @@ const FEED_URL = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/conten
 const CACHE_NAME = "email-briefs-cache.json"
 const TOKEN_KEY = "emailBriefsToken"
 const SPARK_URL = "readdle-spark://"  // tapping the title opens Spark
-const HINT_FONT_SIZE = 11
-const HINT_TEXT = "Tap for full brief"
 
 const COLORS = {
   bg: new Color("#0E0E10"),
@@ -151,38 +149,32 @@ function bodyFontSize(family) {
   return family === "small" ? 11 : 12
 }
 
-function maxLinesPerBullet(family) {
-  if (family === "small") return 3
-  if (family === "medium") return 3
-  return 6
-}
-
 function contentMetrics(family) {
-  // Approximate widget size in points (conservative, so the hint is
-  // never pushed off the bottom) and usable width for the text.
+  // Approximate widget size in points, used to budget how many body
+  // lines fit. Medium (Eric's size) targets about 8 body lines at the
+  // 12pt body font: a 164pt-tall medium widget minus padding, the
+  // title line and the gap under the title.
   const small = family === "small"
   const pad = widgetPadding(family)
-  let h = 155
-  let w = 329
+  let h = 164
+  let w = 338
   if (isWideFamily(family)) {
-    h = 345
+    h = 354
     w = 715
   } else if (isTallFamily(family)) {
-    h = 530 // full-page 4x6
+    h = 540 // full-page 4x6
   } else if (family === "large") {
-    h = 345
+    h = 354
   } else if (small) {
-    w = 155
+    w = 158
   }
   const titleLine = Math.ceil(titleFontSize(family) * 1.25)
-  const bodyLine = Math.ceil(bodyFontSize(family) * 1.3)
+  const bodyLine = Math.round(bodyFontSize(family) * 1.2)
   const titleGap = small ? 3 : 5
-  const bulletGap = 3
-  const hintLine = Math.ceil(HINT_FONT_SIZE * 1.3) + 3
+  const bulletGap = 2
   return {
     width: w - 2 * pad,
-    linesNoHint: Math.floor((h - 2 * pad - titleLine - titleGap) / bodyLine),
-    linesWithHint: Math.floor((h - 2 * pad - titleLine - titleGap - hintLine) / bodyLine),
+    bodyLines: (h - 2 * pad - titleLine - titleGap) / bodyLine,
     bulletGapLines: bulletGap / bodyLine
   }
 }
@@ -192,11 +184,11 @@ function widgetPadding(family) {
 }
 
 function charsPerLine(family) {
-  // Average character width for the system font is about 0.52em;
-  // a slightly larger value keeps the estimate conservative.
+  // Average character width for the system font is about 0.5em.
+  // Over-estimating would leave empty lines, so this stays close.
   const m = contentMetrics(family)
   const bulletIndent = bodyFontSize(family) * 0.9
-  return Math.max(12, Math.floor((m.width - bulletIndent) / (bodyFontSize(family) * 0.56)))
+  return Math.max(12, Math.floor((m.width - bulletIndent) / (bodyFontSize(family) * 0.5)))
 }
 
 function estimateLines(text, perLine) {
@@ -222,38 +214,23 @@ function estimateLines(text, perLine) {
 }
 
 function planBody(bullets, family) {
-  // Picks how many lines each bullet may use so the body shows as
-  // much as fits, and decides whether the "Tap for full brief" hint
-  // is needed. Returns { shown: [{ text, lineLimit }], truncated }.
+  // Fills the body from the top: each bullet gets as many lines as it
+  // needs, and whatever is left flows to the next bullet. There is no
+  // per-bullet cap and no hint. Returns [{ text, lineLimit }].
   const m = contentMetrics(family)
   const perLine = charsPerLine(family)
-  const cap = maxLinesPerBullet(family)
-  const need = bullets.map(b => Math.min(cap, estimateLines("\u2022 " + b, perLine)))
-  const fullNeed = bullets.map(b => estimateLines("\u2022 " + b, perLine))
-
-  function fit(budget) {
-    const shown = []
-    let used = 0
-    for (let i = 0; i < bullets.length; i++) {
-      const gap = shown.length ? m.bulletGapLines : 0
-      const avail = Math.floor(budget - used - gap)
-      if (avail < 1) break
-      const give = Math.min(need[i], avail)
-      shown.push({ text: String(bullets[i]), lineLimit: give })
-      used += give + gap
-    }
-    let truncated = shown.length < bullets.length
-    for (let i = 0; i < shown.length; i++) {
-      if (shown[i].lineLimit < fullNeed[i]) truncated = true
-    }
-    return { shown, truncated }
+  const shown = []
+  let used = 0
+  for (let i = 0; i < bullets.length; i++) {
+    const gap = shown.length ? m.bulletGapLines : 0
+    const avail = Math.floor(m.bodyLines - used - gap + 0.05)
+    if (avail < 1) break
+    const need = estimateLines("\u2022 " + bullets[i], perLine)
+    const give = Math.min(need, avail)
+    shown.push({ text: String(bullets[i]), lineLimit: give })
+    used += give + gap
   }
-
-  const first = fit(m.linesNoHint)
-  if (!first.truncated) return first
-  const second = fit(m.linesWithHint)
-  second.truncated = true
-  return second
+  return shown
 }
 
 function parseBriefTime(value, now) {
@@ -379,25 +356,14 @@ function addBrief(widget, brief, family) {
   }
 
   const plan = planBody(bullets, family)
-  plan.shown.forEach((item, i) => {
-    if (i > 0) body.addSpacer(3)
+  plan.forEach((item, i) => {
+    if (i > 0) body.addSpacer(2)
     const line = body.addText("\u2022 " + item.text)
     line.font = Font.systemFont(bodySize)
     line.textColor = COLORS.body
     line.lineLimit = item.lineLimit
-    line.minimumScaleFactor = 0.85
+    line.minimumScaleFactor = 0.9
   })
-
-  if (plan.truncated) {
-    body.addSpacer()
-    const hintRow = body.addStack()
-    hintRow.layoutHorizontally()
-    hintRow.addSpacer()
-    const hint = hintRow.addText(HINT_TEXT + " \u203a")
-    hint.font = Font.mediumSystemFont(HINT_FONT_SIZE)
-    hint.textColor = COLORS.meta
-    hint.lineLimit = 1
-  }
 }
 
 function makeWidget(data, fromCache, family) {
