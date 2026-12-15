@@ -24,6 +24,12 @@
 // larger text that fills the widget; a packed brief keeps the original
 // compact layout (up to 6 bullets on medium, each up to 2 lines,
 // shrinking to fit).
+//
+// Email links: a bullet in briefs.json may be a string, or an object
+// {"text": "...", "links": [{"label": "...", "url": "readdle-spark://bl=..."}]}.
+// In the full-brief view, tapping a card with one link opens that email
+// in Spark; a card with several links shows a picker first. The widget
+// itself and the card layout look exactly the same either way.
 
 // Leave MY_TOKEN blank. The GitHub token is stored in the Scriptable
 // Keychain (emailBriefsToken) the first time the script runs in the app.
@@ -215,6 +221,25 @@ function isFillerBullet(text) {
   )
 }
 
+function bulletText(item) {
+  if (item && typeof item === "object") return String(item.text || "")
+  return String(item == null ? "" : item)
+}
+
+function bulletLinks(item) {
+  // Only well-formed Spark email links are kept.
+  if (!item || typeof item !== "object" || !Array.isArray(item.links)) return []
+  const out = []
+  for (const link of item.links) {
+    if (!link || typeof link !== "object") continue
+    const url = String(link.url || "").trim()
+    if (url.indexOf("readdle-spark://bl=") !== 0) continue
+    const label = String(link.label || "").trim()
+    out.push({ label: label || "Email " + (out.length + 1), url })
+  }
+  return out
+}
+
 function collectBullets(brief) {
   // Headings (including per-account labels) are ignored. Filler
   // bullets such as "Nothing new overnight" are dropped when any
@@ -225,7 +250,7 @@ function collectBullets(brief) {
   for (const section of sections) {
     const bullets = section && Array.isArray(section.bullets) ? section.bullets : []
     for (const item of bullets) {
-      const text = String(item)
+      const text = bulletText(item)
       if (!text.trim()) continue
       if (isFillerBullet(text)) filler.push(text)
       else real.push(text)
@@ -389,7 +414,12 @@ function escapeHTML(text) {
     .replace(/"/g, "&quot;")
 }
 
+// Links for each linked card in the full-brief view, keyed by card index.
+let cardLinks = {}
+
 function fullBriefHTML(data, fromCache) {
+  cardLinks = {}
+  let cardIndex = 0
   const brief = pickLatestBrief(data)
   let title = "Email Briefs"
   let meta = []
@@ -408,10 +438,16 @@ function fullBriefHTML(data, fromCache) {
     for (const section of sections) {
       const heading = String((section && section.heading) || "").trim()
       const bullets = section && Array.isArray(section.bullets) ? section.bullets : []
-      const items = bullets.map(b => String(b)).filter(b => b.trim())
+      const items = bullets.filter(b => bulletText(b).trim())
       if (heading) content += "<h2>" + escapeHTML(heading) + "</h2>"
       if (items.length) {
-        content += "<ul>" + items.map(b => "<li>" + escapeHTML(b) + "</li>").join("") + "</ul>"
+        content += "<ul>" + items.map(b => {
+          const i = cardIndex++
+          const links = bulletLinks(b)
+          const html = "<li" + (links.length ? ' onclick="location.href=\'emailbrief://card/' + i + '\'"' : "") + ">" + escapeHTML(bulletText(b)) + "</li>"
+          if (links.length) cardLinks[i] = links
+          return html
+        }).join("") + "</ul>"
       }
     }
     if (!content) content = '<p class="empty">No items in this brief.</p>'
@@ -451,10 +487,31 @@ function fullBriefHTML(data, fromCache) {
 </html>`
 }
 
+async function openCardEmail(index) {
+  const links = cardLinks[index] || []
+  if (!links.length) return
+  let chosen = links[0]
+  if (links.length > 1) {
+    const a = new Alert()
+    a.title = "Open email in Spark"
+    for (const link of links) a.addAction(link.label)
+    a.addCancelAction("Cancel")
+    const picked = await a.presentSheet()
+    if (picked < 0 || picked >= links.length) return
+    chosen = links[picked]
+  }
+  Safari.open(chosen.url)
+}
+
 async function showFullBrief(data, fromCache) {
   const view = new WebView()
   view.shouldAllowRequest = (request) => {
     const url = String((request && request.url) || "")
+    if (url.indexOf("emailbrief://card/") === 0) {
+      const index = parseInt(url.slice("emailbrief://card/".length), 10)
+      openCardEmail(index).catch(() => {})
+      return false
+    }
     if (url.indexOf("readdle-spark:") === 0) {
       Safari.open(SPARK_URL)
       return false
