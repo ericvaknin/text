@@ -28,7 +28,9 @@
 // Email links: a bullet in briefs.json may be a string, or an object
 // {"text": "...", "links": [{"label": "...", "url": "readdle-spark://bl=..."}]}.
 // In the full-brief view, tapping a card with one link opens that email
-// in Spark; a card with several links shows a picker first. The widget
+// in Spark; a card with several links shows an in-page picker first
+// (drawn in the page itself, so it reopens every time after Cancel or a
+// tap outside it). The widget
 // itself and the card layout look exactly the same either way.
 
 // Leave MY_TOKEN blank. The GitHub token is stored in the Scriptable
@@ -444,7 +446,7 @@ function fullBriefHTML(data, fromCache) {
         content += "<ul>" + items.map(b => {
           const i = cardIndex++
           const links = bulletLinks(b)
-          const html = "<li" + (links.length ? ' onclick="location.href=\'emailbrief://card/' + i + '\'"' : "") + ">" + escapeHTML(bulletText(b)) + "</li>"
+          const html = "<li" + (links.length ? ' onclick="openCard(' + i + ')"' : "") + ">" + escapeHTML(bulletText(b)) + "</li>"
           if (links.length) cardLinks[i] = links
           return html
         }).join("") + "</ul>"
@@ -474,6 +476,14 @@ function fullBriefHTML(data, fromCache) {
        font-size:17px; line-height:1.45; overflow-wrap:anywhere; }
   li::before { content:"\\2022"; margin-right:8px; color:var(--muted); }
   .empty { color:var(--muted); font-size:17px; }
+  #sheet { position:fixed; inset:0; display:none; background:rgba(0,0,0,0.4); align-items:flex-end; z-index:10; }
+  #sheet.open { display:flex; }
+  #sheet .panel { width:100%; box-sizing:border-box; padding:10px 10px calc(14px + env(safe-area-inset-bottom)); }
+  #sheet .group { background:var(--bg); border-radius:14px; overflow:hidden; margin-bottom:8px; }
+  #sheet .ttl { text-align:center; color:var(--muted); font-size:13px; padding:12px; }
+  #sheet button { display:block; width:100%; border:0; border-top:1px solid rgba(128,128,128,0.25); background:var(--bg);
+                  color:var(--accent); font-size:18px; padding:15px 12px; font-family:inherit; }
+  #sheet .cancel { border:0; border-radius:14px; font-weight:600; }
   a.spark { display:block; text-align:center; margin-top:22px; padding:14px; border-radius:12px;
             background:var(--accent); color:#fff; text-decoration:none; font-size:17px; font-weight:600; }
 </style>
@@ -483,37 +493,42 @@ function fullBriefHTML(data, fromCache) {
   ${meta.length ? '<p class="meta">' + meta.join(" &middot; ") + "</p>" : ""}
   ${content}
   <a class="spark" href="${SPARK_URL}">Open Spark</a>
+  <div id="sheet" onclick="if (event.target === this) closeSheet()">
+    <div class="panel">
+      <div class="group"><div class="ttl">Open email in Spark</div><div id="opts"></div></div>
+      <button class="cancel" onclick="closeSheet()">Cancel</button>
+    </div>
+  </div>
+<script>
+  var CARDS = ${JSON.stringify(cardLinks).replace(/</g, "\\u003c")};
+  function go(url) { closeSheet(); location.href = url; }
+  function closeSheet() { document.getElementById("sheet").className = ""; }
+  function openCard(i) {
+    var links = CARDS[i] || [];
+    if (!links.length) return;
+    if (links.length === 1) { go(links[0].url); return; }
+    var box = document.getElementById("opts");
+    box.innerHTML = "";
+    links.forEach(function (l) {
+      var b = document.createElement("button");
+      b.textContent = l.label;
+      b.onclick = function () { go(l.url); };
+      box.appendChild(b);
+    });
+    document.getElementById("sheet").className = "open";
+  }
+</script>
 </body>
 </html>`
-}
-
-async function openCardEmail(index) {
-  const links = cardLinks[index] || []
-  if (!links.length) return
-  let chosen = links[0]
-  if (links.length > 1) {
-    const a = new Alert()
-    a.title = "Open email in Spark"
-    for (const link of links) a.addAction(link.label)
-    a.addCancelAction("Cancel")
-    const picked = await a.presentSheet()
-    if (picked < 0 || picked >= links.length) return
-    chosen = links[picked]
-  }
-  Safari.open(chosen.url)
 }
 
 async function showFullBrief(data, fromCache) {
   const view = new WebView()
   view.shouldAllowRequest = (request) => {
     const url = String((request && request.url) || "")
-    if (url.indexOf("emailbrief://card/") === 0) {
-      const index = parseInt(url.slice("emailbrief://card/".length), 10)
-      openCardEmail(index).catch(() => {})
-      return false
-    }
     if (url.indexOf("readdle-spark:") === 0) {
-      Safari.open(SPARK_URL)
+      // Email links (bl=...) open that email; the button opens Spark.
+      Safari.open(url.indexOf("readdle-spark://bl=") === 0 ? url : SPARK_URL)
       return false
     }
     return true
